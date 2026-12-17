@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LoRA / QLoRA Fine-Tuning Planner — OpenMadurAI ML Engineering Toolkit</title>
+  <meta name="description" content="Client-side GPU memory, quantization overhead, and training throughput planner for LoRA and QLoRA fine-tuning." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./assets/css/style.css" />
+  <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script defer src="./scripts/lora-calculator.js"></script>
+  <script defer src="./scripts/qlora-calculator.js"></script>
+  <script defer src="./scripts/memory-engine.js"></script>
+  <script defer src="./scripts/throughput-engine.js"></script>
+  <script defer src="./scripts/recommendations.js"></script>
+  <script defer src="./assets/js/app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark"><i data-lucide="layers"></i></span>
+        <div>
+          <div class="brand-title">LoRA / QLoRA Fine-Tuning Planner</div>
+          <div class="brand-sub">OpenMadurAI ML Engineering Toolkit · Tool 02</div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <select id="select-example" class="btn btn-ghost" aria-label="Load example configuration" style="width: auto; font-family: var(--font-sans);">
+          <option value="">Load Example...</option>
+          <option value="qlora_rtx4090">QLoRA 8B on RTX 4090 (24GB)</option>
+          <option value="lora_bf16_a100">BF16 LoRA 14B on A100 (80GB)</option>
+          <option value="oom_t4_7b">OOM Case: FP16 7B on T4 (16GB)</option>
+        </select>
+        <button type="button" class="btn btn-ghost" id="btn-import-json">
+          <i data-lucide="upload"></i>
+          <span>Import JSON</span>
+        </button>
+        <input type="file" id="input-import-file" accept=".json,application/json" class="is-hidden" />
+        <button type="button" class="btn btn-ghost" id="btn-export-json">
+          <i data-lucide="download"></i>
+          <span>Export JSON</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-reset">
+          <i data-lucide="rotate-ccw"></i>
+          <span>Reset</span>
+        </button>
+        <button type="button" class="btn btn-primary" id="btn-copy">
+          <i data-lucide="copy"></i>
+          <span id="btn-copy-label">Copy Results</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="page-intro">
+      <div class="eyebrow">
+        <i data-lucide="cpu"></i>
+        <span>PEFT Capacity &amp; Throughput Planning</span>
+      </div>
+      <h1 class="page-title">LoRA / QLoRA GPU Memory &amp; Training Planner</h1>
+      <p class="page-subtitle">
+        Model base-weight quantization metadata, architecture-aware adapter parameters, optimizer states,
+        activation approximations, and multi-GPU feasibility before launching fine-tuning runs.
+      </p>
+    </section>
+
+    <div class="workspace-grid">
+      <!-- LEFT COLUMN: CONFIGURATION -->
+      <section class="panel-stack" aria-label="Fine-tuning configuration">
+        <!-- A. Base Model Configuration -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="box"></i><span>Base Model Configuration</span></h2>
+            <span class="card-meta" id="badge-model-params">8.03B</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group span-2">
+              <label for="input-model-preset">
+                Model Preset
+                <button type="button" class="tooltip-trigger" aria-label="Model preset info">?
+                  <span class="tooltip-box">Representative open-weight architectures from published config.json specs. All fields remain editable.</span>
+                </button>
+              </label>
+              <select id="input-model-preset"></select>
+              <div class="note-box" id="model-preset-note"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="input-model-name">Model Name (Label)</label>
+              <input type="text" id="input-model-name" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-params-b">
+                Parameters (Billions)
+                <button type="button" class="tooltip-trigger" aria-label="Parameters info">?
+                  <span class="tooltip-box">Total base model parameter count in billions (e.g., 8.03 for Llama-3.1 8B).</span>
+                </button>
+              </label>
+              <input type="number" id="input-params-b" min="0.01" step="0.01" />
+            </div>
+
+            <div class="form-group span-2">
+              <label for="input-base-precision">
+                Base Model Precision
+                <button type="button" class="tooltip-trigger" aria-label="Base precision info">?
+                  <span class="tooltip-box">Storage precision of frozen base weights. Select INT4 to enable QLoRA (NF4/FP4 + block scale metadata).</span>
+                </button>
+              </label>
+              <select id="input-base-precision"></select>
+            </div>
+
+            <div class="form-group">
+              <label for="input-layers">Layers (L)</label>
+              <input type="number" id="input-layers" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-hidden-dim">Hidden Dimension</label>
+              <input type="number" id="input-hidden-dim" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-attn-heads">Attention Heads (Q)</label>
+              <input type="number" id="input-attn-heads" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-kv-heads">
+                KV Heads
+                <button type="button" class="tooltip-trigger" aria-label="KV heads info">?
+                  <span class="tooltip-box">Controls k_proj and v_proj output dimension (KV Heads × Head Dim) in GQA/MQA models.</span>
+                </button>
+              </label>
+              <input type="number" id="input-kv-heads" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-head-dim">
+                Head Dimension
+                <button type="button" class="tooltip-trigger" aria-label="Head dim info">?
+                  <span class="tooltip-box">Per-head dimension. Note: Gemma-2 uses explicit head_dim=256 so q_proj/o_proj differ from hidden_dim.</span>
+                </button>
+              </label>
+              <input type="number" id="input-head-dim" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-intermediate-dim">
+                MLP Intermediate Dim
+                <button type="button" class="tooltip-trigger" aria-label="MLP dim info">?
+                  <span class="tooltip-box">Feed-forward hidden width (intermediate_size) used by gate_proj, up_proj, and down_proj.</span>
+                </button>
+              </label>
+              <input type="number" id="input-intermediate-dim" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-vocab-size">
+                Vocabulary Size (Optional)
+                <button type="button" class="tooltip-trigger" aria-label="Vocab size info">?
+                  <span class="tooltip-box">Optional tokenizer vocabulary size. Used to estimate unchunked FP32 output logit buffer during cross-entropy loss.</span>
+                </button>
+              </label>
+              <input type="number" id="input-vocab-size" min="0" step="1" placeholder="Optional (e.g. 128256)" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-max-seq-len">Max Sequence Length</label>
+              <div class="slider-row">
+                <input type="range" id="slider-seq-len" min="256" max="16384" step="256" />
+                <input type="number" id="input-max-seq-len" min="1" step="1" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- C. QLoRA Configuration -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="binary"></i><span>QLoRA 4-Bit Configuration</span></h2>
+            <span class="card-meta" id="badge-qlora-state">Active (NF4 + DQ)</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group span-2">
+              <label class="switch-row" for="input-qlora-toggle">
+                <span class="switch-row-label">
+                  <strong>Enable QLoRA 4-bit Base Quantization</strong>
+                  <span>Syncs Base Precision to INT4 so weights compress while LoRA adapters train in higher precision.</span>
+                </span>
+                <input type="checkbox" id="input-qlora-toggle" />
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label for="input-fourbit-type">4-Bit Format</label>
+              <select id="input-fourbit-type">
+                <option value="NF4">NF4 (NormalFloat4)</option>
+                <option value="FP4">FP4 (4-bit Float)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="input-compute-dtype">Compute Datatype</label>
+              <select id="input-compute-dtype">
+                <option value="BF16">BF16 (bfloat16)</option>
+                <option value="FP16">FP16 (float16)</option>
+                <option value="FP32">FP32 (float32)</option>
+              </select>
+            </div>
+
+            <div class="form-group span-2">
+              <label class="switch-row" for="input-double-quant">
+                <span class="switch-row-label">
+                  <strong>Double Quantization</strong>
+                  <span>Quantizes FP32 absmax block scales into FP8 (~0.50 &rarr; ~0.127 bits/param metadata).</span>
+                </span>
+                <input type="checkbox" id="input-double-quant" />
+              </label>
+            </div>
+
+            <div class="form-group span-2">
+              <div class="note-box" id="qlora-note"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- B. LoRA Configuration -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="git-branch"></i><span>LoRA Adapter Configuration</span></h2>
+            <span class="card-meta" id="badge-lora-params">—</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group span-2">
+              <div class="label-row">
+                <label for="input-lora-rank">
+                  LoRA Rank (r)
+                  <button type="button" class="tooltip-trigger" aria-label="LoRA rank info">?
+                    <span class="tooltip-box">Low-rank bottleneck dimension r. Trainable parameters per linear layer = r × (d_in + d_out).</span>
+                  </button>
+                </label>
+                <span class="card-meta" id="lora-scaling-badge">Scaling (α/r): 2.00×</span>
+              </div>
+              <div class="slider-row">
+                <input type="range" id="slider-lora-rank" min="1" max="256" step="1" />
+                <input type="number" id="input-lora-rank" min="1" step="1" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="input-lora-alpha">
+                LoRA Alpha (α)
+                <button type="button" class="tooltip-trigger" aria-label="LoRA alpha info">?
+                  <span class="tooltip-box">Controls adapter output scaling (α / r). Affects optimization magnitude, NOT trainable parameter count.</span>
+                </button>
+              </label>
+              <input type="number" id="input-lora-alpha" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-lora-dropout">LoRA Dropout</label>
+              <input type="number" id="input-lora-dropout" min="0" max="0.99" step="0.01" />
+            </div>
+
+            <div class="form-group span-2">
+              <div class="label-row">
+                <label>Target Modules <span class="card-meta" id="badge-target-count">7 selected</span></label>
+              </div>
+              <div class="target-module-grid" id="target-modules-container"></div>
+            </div>
+
+            <div class="form-group span-2">
+              <div class="label-row">
+                <label>Custom Target Modules (Optional)</label>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-add-custom-module">
+                  <i data-lucide="plus"></i>
+                  <span>Add Custom Module</span>
+                </button>
+              </div>
+              <div id="custom-modules-list" class="custom-modules-list"></div>
+              <span class="field-hint">Specify custom linear layers as Name, d_in, d_out, and layer instances.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- D. Training Configuration -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="sliders-horizontal"></i><span>Training Configuration</span></h2>
+            <span class="card-meta" id="badge-effective-batch">Eff. Batch: 16</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group span-2">
+              <label for="input-micro-batch">
+                Micro-Batch Size (Per GPU)
+                <button type="button" class="tooltip-trigger" aria-label="Micro-batch info">?
+                  <span class="tooltip-box">Sequences processed concurrently per forward/backward pass on one GPU. Directly drives activation memory.</span>
+                </button>
+              </label>
+              <div class="slider-row">
+                <input type="range" id="slider-micro-batch" min="1" max="32" step="1" />
+                <input type="number" id="input-micro-batch" min="1" step="1" />
+              </div>
+            </div>
+
+            <div class="form-group span-2">
+              <label for="input-grad-accum">
+                Gradient Accumulation Steps
+                <button type="button" class="tooltip-trigger" aria-label="Gradient accumulation info">?
+                  <span class="tooltip-box">Micro-batches summed before each optimizer step. Effective Batch = Micro-Batch × Grad Accum (× GPUs in DDP). Does not reduce activation memory unless Micro-Batch is lowered.</span>
+                </button>
+              </label>
+              <div class="slider-row">
+                <input type="range" id="slider-grad-accum" min="1" max="64" step="1" />
+                <input type="number" id="input-grad-accum" min="1" step="1" />
+              </div>
+            </div>
+
+            <div class="form-group span-2">
+              <label class="switch-row" for="input-grad-checkpointing">
+                <span class="switch-row-label">
+                  <strong>Gradient Checkpointing (Activation Recomputation)</strong>
+                  <span>Trades ~20–30% extra compute to drastically shrink saved activation tensors.</span>
+                </span>
+                <input type="checkbox" id="input-grad-checkpointing" />
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label for="input-optimizer">Optimizer</label>
+              <select id="input-optimizer"></select>
+            </div>
+
+            <div class="form-group">
+              <label for="input-optimizer-precision">Optimizer State Precision</label>
+              <select id="input-optimizer-precision">
+                <option value="auto">Auto (Match Optimizer)</option>
+                <option value="fp32">FP32 States</option>
+                <option value="8bit">8-bit Quantized States</option>
+                <option value="16bit">16-bit States</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="input-mixed-precision">Mixed Precision Mode</label>
+              <select id="input-mixed-precision"></select>
+            </div>
+
+            <div class="form-group">
+              <label for="input-runtime-override">
+                Runtime Overhead Override (GiB)
+                <button type="button" class="tooltip-trigger" aria-label="Runtime override info">?
+                  <span class="tooltip-box">Leave empty to use analytical estimate (CUDA/PyTorch context + QLoRA 1-layer dequant buffer).</span>
+                </button>
+              </label>
+              <input type="number" id="input-runtime-override" min="0" step="0.05" placeholder="Auto estimate" />
+            </div>
+          </div>
+        </div>
+
+        <!-- E. GPU Hardware Configuration -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="server"></i><span>GPU Hardware Configuration</span></h2>
+            <span class="card-meta" id="badge-gpu-pool">24 GiB / GPU</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group span-2">
+              <label for="input-gpu-preset">Hardware Preset</label>
+              <select id="input-gpu-preset"></select>
+              <div class="note-box" id="gpu-preset-note"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="input-gpu-name">GPU Name (Optional)</label>
+              <input type="text" id="input-gpu-name" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-num-gpus">Number of GPUs</label>
+              <input type="number" id="input-num-gpus" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-gpu-vram">VRAM per GPU (GiB)</label>
+              <input type="number" id="input-gpu-vram" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-system-ram">Available System RAM (GiB)</label>
+              <input type="number" id="input-system-ram" min="0" step="1" />
+            </div>
+
+            <div class="form-group span-2">
+              <label for="input-multigpu-strategy">
+                Multi-GPU Memory Strategy
+                <button type="button" class="tooltip-trigger" aria-label="Multi-GPU strategy info">?
+                  <span class="tooltip-box">Data Parallelism (DDP) replicates the model on every GPU (no VRAM pooling). FSDP / ZeRO-3 shards static weights, gradients, and optimizer states across GPUs.</span>
+                </button>
+              </label>
+              <select id="input-multigpu-strategy">
+                <option value="ddp">Data Parallel (DDP) — Full Replica per GPU (Does NOT pool VRAM)</option>
+                <option value="sharded">Model Sharding (FSDP / ZeRO-3) — Shards Base, Adapter, Grads &amp; Optimizer</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: RESULTS, CHARTS, RECOMMENDATIONS & THROUGHPUT -->
+      <section class="panel-stack" aria-label="Memory and throughput dashboard">
+        <div id="error-banner" class="alert-banner alert-error is-hidden" role="alert">
+          <i data-lucide="alert-octagon"></i>
+          <div id="error-list"></div>
+        </div>
+
+        <div id="warning-banner" class="alert-banner alert-warn is-hidden" role="status">
+          <i data-lucide="alert-triangle"></i>
+          <div id="warning-list"></div>
+        </div>
+
+        <!-- Feasibility Status -->
+        <div id="fit-status-card" class="status-banner status-green">
+          <div class="status-headline">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label" id="status-headline">Configuration Fits Comfortably</span>
+          </div>
+          <div class="status-desc" id="status-detail"></div>
+          <div class="util-bar-wrap" id="util-bar" aria-label="Per-GPU memory breakdown bar"></div>
+          <div class="status-disclaimer">
+            Planning estimates only — not a guarantee that a training run will succeed. Actual PyTorch/CUDA memory
+            depends on allocator fragmentation, FlashAttention kernel versions, dataset collation spikes, and OS/driver reserves.
+          </div>
+        </div>
+
+        <!-- Primary KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-card kpi-highlight">
+            <div class="kpi-label">Total Est. / GPU</div>
+            <div class="kpi-value" id="kpi-total-gib">—</div>
+            <div class="kpi-sub" id="kpi-total-mib">—</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Available VRAM / GPU</div>
+            <div class="kpi-value" id="kpi-avail-gib">—</div>
+            <div class="kpi-sub" id="kpi-cluster-vram">—</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Remaining Memory</div>
+            <div class="kpi-value" id="kpi-rem-gib">—</div>
+            <div class="kpi-sub" id="kpi-rem-mib">—</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">VRAM Utilization</div>
+            <div class="kpi-value" id="kpi-util-pct">—</div>
+            <div class="kpi-sub" id="kpi-trainable-params">—</div>
+          </div>
+        </div>
+
+        <!-- Charts -->
+        <div class="charts-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title"><i data-lucide="pie-chart"></i><span>Memory Distribution (GiB)</span></h2>
+              <span class="card-meta" id="chart-dist-meta">Per GPU</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-distribution"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title"><i data-lucide="bar-chart-2"></i><span>Component Breakdown vs VRAM</span></h2>
+              <span class="card-meta">7 Components</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-components"></canvas></div>
+          </div>
+        </div>
+
+        <!-- 7-Component Memory Breakdown Table -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="table"></i><span>7-Component Memory Breakdown (Per GPU)</span></h2>
+            <span class="card-meta">Binary GiB / MiB</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Memory Component</th>
+                  <th class="num">MiB</th>
+                  <th class="num">GiB</th>
+                  <th class="num">Share of VRAM</th>
+                  <th>Calculation Basis / Assumption</th>
+                </tr>
+              </thead>
+              <tbody id="memory-breakdown-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- LoRA Target Module Breakdown -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="list-tree"></i><span>Architecture-Aware LoRA Parameter Breakdown</span></h2>
+            <span class="card-meta" id="lora-summary-meta">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Target Module</th>
+                  <th class="num">d_in &rarr; d_out</th>
+                  <th class="num">Instances</th>
+                  <th class="num">Params / Layer</th>
+                  <th class="num">Total LoRA Params</th>
+                </tr>
+              </thead>
+              <tbody id="lora-breakdown-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Contextual Optimization Recommendations -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="lightbulb"></i><span>Optimization Recommendations</span></h2>
+            <span class="card-meta">Driven by active bottlenecks</span>
+          </div>
+          <div id="recommendations-list" class="rec-list"></div>
+        </div>
+
+        <!-- Throughput Planning Section -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title"><i data-lucide="gauge"></i><span>Training Throughput &amp; Duration Planner</span></h2>
+            <span class="card-meta">Benchmark-Driven (No Fabricated Speeds)</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="input-tokens-per-sec">
+                Measured Throughput (tokens/sec)
+                <button type="button" class="tooltip-trigger" aria-label="Throughput info">?
+                  <span class="tooltip-box">Optional user-provided benchmark from a short test run on your target hardware. Leave blank if unmeasured.</span>
+                </button>
+              </label>
+              <input type="number" id="input-tokens-per-sec" min="1" step="any" placeholder="Enter benchmark tok/s (optional)" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-epochs">Training Epochs</label>
+              <input type="number" id="input-epochs" min="0.1" step="0.5" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-dataset-size">Dataset Size (Examples)</label>
+              <input type="number" id="input-dataset-size" min="1" step="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="input-avg-tokens">Avg Tokens / Example (Optional)</label>
+              <input type="number" id="input-avg-tokens" min="1" step="1" placeholder="Optional (e.g. 512)" />
+            </div>
+          </div>
+
+          <div class="throughput-grid">
+            <div class="tp-stat">
+              <div class="tp-stat-label">Total Examples</div>
+              <div class="tp-stat-val" id="tp-total-examples">—</div>
+            </div>
+            <div class="tp-stat">
+              <div class="tp-stat-label">Approx. Total Tokens</div>
+              <div class="tp-stat-val" id="tp-total-tokens">—</div>
+            </div>
+            <div class="tp-stat">
+              <div class="tp-stat-label">Steps / Epoch</div>
+              <div class="tp-stat-val" id="tp-steps-epoch">—</div>
+            </div>
+            <div class="tp-stat">
+              <div class="tp-stat-label">Total Optimizer Steps</div>
+              <div class="tp-stat-val" id="tp-total-steps">—</div>
+            </div>
+            <div class="tp-stat">
+              <div class="tp-stat-label">Est. Training Duration</div>
+              <div class="tp-stat-val" id="tp-duration">—</div>
+            </div>
+          </div>
+          <div class="note-box" id="tp-note" style="margin-top: 12px;"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- EDUCATIONAL REFERENCE SECTION -->
+    <section class="edu-section" aria-label="PEFT engineering reference">
+      <div class="edu-header">
+        <h2>LoRA, QLoRA &amp; Fine-Tuning Memory Reference</h2>
+        <p>Core mechanics explaining why base weights, adapters, optimizer states, and activations behave differently.</p>
+      </div>
+      <div class="edu-grid">
+        <article class="edu-card">
+          <h3>What is LoRA?</h3>
+          <p>
+            Low-Rank Adaptation (LoRA) freezes the pretrained weight matrix <code>W</code> and injects a trainable
+            low-rank update <code>&Delta;W = B &times; A</code>, where <code>A &isin; R^(r &times; d_in)</code> and
+            <code>B &isin; R^(d_out &times; r)</code>. This slashes trainable parameters, gradients, and optimizer states by orders of magnitude.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What is QLoRA?</h3>
+          <p>
+            QLoRA stores the frozen base model in 4-bit quantized format (typically NF4) and dequantizes layers on the fly
+            into BF16/FP16 during forward and backward passes while training LoRA adapters in 16-bit precision—cutting
+            base model VRAM by ~70–75%.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What are LoRA Rank (r) and Alpha (&alpha;)?</h3>
+          <p>
+            <strong>Rank (r)</strong> sets the inner bottleneck dimension and directly determines trainable parameter count
+            <code>r &times; (d_in + d_out)</code>. <strong>Alpha (&alpha;)</strong> scales the adapter output by
+            <code>&alpha; / r</code> without adding any extra parameters.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What are Target Modules?</h3>
+          <p>
+            Target modules specify which linear projections receive LoRA adapters (e.g., attention <code>q_proj, k_proj, v_proj, o_proj</code>
+            and MLP <code>gate_proj, up_proj, down_proj</code>). Adapting all linear layers improves quality at slightly higher adapter/optimizer cost.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What is NF4?</h3>
+          <p>
+            NormalFloat4 (NF4) is a 4-bit data type whose 16 quantization levels are spaced according to the quantiles of a
+            standard normal distribution N(0, 1). Because pretrained neural network weights are approximately normally distributed, NF4 preserves accuracy better than uniform INT4 or FP4.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What is Double Quantization?</h3>
+          <p>
+            Standard 4-bit quantization stores one 32-bit float scale per 64 weights (+0.5 bits/param). Double quantization
+            quantizes those scale factors themselves to FP8 (with a second-level FP32 scale per 256 blocks), reducing scale metadata to ~0.127 bits/param.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What is Gradient Accumulation?</h3>
+          <p>
+            Gradient accumulation runs multiple forward/backward passes (micro-batches) and sums gradients before stepping
+            the optimizer. It increases Effective Batch Size without increasing per-step activation memory—but only saves VRAM if you also lower Micro-Batch Size.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What is Gradient Checkpointing?</h3>
+          <p>
+            Instead of storing every intermediate tensor across all transformer layers for backpropagation, gradient checkpointing
+            keeps only layer boundary activations and recomputes intermediate tensors during the backward pass, cutting activation VRAM dramatically at ~20–30% compute cost.
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>What are Optimizer States?</h3>
+          <p>
+            Adaptive optimizers like AdamW maintain running first-moment (momentum) and second-moment (variance) buffers
+            per trainable parameter, plus FP32 master weights in mixed precision (12 B/param for FP32 AdamW vs ~2–6 B/param for 8-bit AdamW).
+          </p>
+        </article>
+        <article class="edu-card">
+          <h3>Why Does Sequence Length Affect Activation Memory?</h3>
+          <p>
+            Saved layer activations hold tensors of shape <code>[micro_batch, seq_len, hidden_dim]</code> (and MLP intermediates).
+            Doubling sequence length doubles activation tensors—and also doubles output logit tensors <code>[micro_batch, seq_len, vocab_size]</code> unless chunked loss is used.
+          </p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>LoRA / QLoRA Fine-Tuning Planner — OpenMadurAI ML Engineering Toolkit (Tool 02)</span>
+      <span class="mono">100% Client-Side · Binary Units: 1 GiB = 1,073,741,824 B</span>
+    </div>
+  </footer>
+</body>
+</html>
