@@ -2,8 +2,6 @@
 
 An independent, browser-native ML engineering utility for estimating GPU memory footprints, quantization overhead, multi-GPU feasibility, and training throughput for **LoRA** and **QLoRA** fine-tuning runs.
 
-> **Tool 02 of the OpenMadurAI ML Engineering Toolkit** — built as a standalone repository ready for GitHub Pages deployment.
-
 ---
 
 ## Features
